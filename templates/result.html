@@ -2,18 +2,37 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Prediction Result</title>
+    <title>Prediction Results</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 
-    <div class="result-container">
-        <h2>🏠 Predicted House Price</h2>
-        <p class="predicted-price">₹ {{ "{:,.2f}".format(price) }}</p>
+    <div class="results-page">
+        <h2>🏠 Predicted House Prices</h2>
+        <p class="results-subtitle">Same input, run through all 5 models — sorted by reliability (R²).</p>
 
-        <a href="{{ url_for('predict_page') }}">🔁 Try another prediction</a>
-        <br>
-        <a href="{{ url_for('home') }}">⬅ Back to Home</a>
+        <div class="results-list">
+            {% for r in results %}
+            <div class="result-row" style="border-left-color: {{ r.color }};">
+                <div class="result-model">
+                    <span class="result-icon">{{ r.icon }}</span>
+                    <div>
+                        <strong>{{ r.name }}</strong>
+                        <div class="result-meta">R²: {{ r.r2_score }} &nbsp;|&nbsp; MAE: ₹{{ "{:,.0f}".format(r.mae) }}</div>
+                    </div>
+                </div>
+                <div class="result-price">₹ {{ "{:,.2f}".format(r.price) }}</div>
+            </div>
+            {% if loop.first %}
+            <div class="best-badge">⭐ Most reliable model, based on test accuracy</div>
+            {% endif %}
+            {% endfor %}
+        </div>
+
+        <div class="results-actions">
+            <a href="{{ url_for('predict_page') }}">🔁 Try another prediction</a>
+            <a href="{{ url_for('home') }}">⬅ Back to Home</a>
+        </div>
     </div>
 
 </body>

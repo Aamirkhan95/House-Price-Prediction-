@@ -15,18 +15,15 @@ USERS = {
         "full_name": "Admin User",
     }
 }
-
-# ── Load trained model, scaler, and feature list ONCE at startup ──
-with open("model/model.pkl", "rb") as f:
-    house_model = pickle.load(f)
+# ── Load ALL trained models, scaler, and feature list ONCE at startup ──
+with open("model/all_models.pkl", "rb") as f:
+    all_models = pickle.load(f)
 
 with open("model/scaler.pkl", "rb") as f:
     house_scaler = pickle.load(f)
 
 with open("model/feature_columns.pkl", "rb") as f:
     feature_columns = pickle.load(f)
-
-
 # ── LOGIN ROUTE ──────────────────────────────────────────────
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -97,14 +94,13 @@ def logout():
     return redirect(url_for("login"))
 
 
-# ── PREDICT ROUTE ─────────────────────────────────────────────
+# ── PREDICT ROUTE (runs ALL models at once) ───────────────────────
 @app.route("/predict", methods=["GET", "POST"])
 def predict_page():
     if not session.get("logged_in"):
         return redirect(url_for("login"))
 
     if request.method == "POST":
-        # ── 1. Read raw form values ──
         area = float(request.form.get("area"))
         bedrooms = int(request.form.get("bedrooms"))
         bathrooms = int(request.form.get("bathrooms"))
@@ -118,12 +114,11 @@ def predict_page():
         airconditioning = 1 if request.form.get("airconditioning") == "yes" else 0
         prefarea = 1 if request.form.get("prefarea") == "yes" else 0
 
-        furnishingstatus = request.form.get("furnishingstatus")  # "furnished" / "semi-furnished" / "unfurnished"
-        furnishingstatus_semi = 1 if furnishingstatus == "semi-furnished" else 0
-        furnishingstatus_unfurnished = 1 if furnishingstatus == "unfurnished" else 0
+        furnishingstatus = request.form.get("furnishingstatus")
+        locality = request.form.get("locality")
 
-        # ── 2. Build input row in the EXACT order the model expects ──
-        input_dict = {
+        # ── Base (non-category) values, matched by exact column name ──
+        base_values = {
             "area": area,
             "bedrooms": bedrooms,
             "bathrooms": bathrooms,
@@ -135,24 +130,45 @@ def predict_page():
             "airconditioning": airconditioning,
             "parking": parking,
             "prefarea": prefarea,
-            "furnishingstatus_semi-furnished": furnishingstatus_semi,
-            "furnishingstatus_unfurnished": furnishingstatus_unfurnished,
         }
 
-        input_row = [input_dict[col] for col in feature_columns]
-        input_array = np.array(input_row).reshape(1, -1)
+        input_row = []
+        for col in feature_columns:
+            if col in base_values:
+                input_row.append(base_values[col])
+            elif col.startswith("furnishingstatus_"):
+                category = col.replace("furnishingstatus_", "")
+                input_row.append(1 if furnishingstatus == category else 0)
+            elif col.startswith("locality_"):
+                category = col.replace("locality_", "")
+                input_row.append(1 if locality == category else 0)
+            else:
+                input_row.append(0)  # safety fallback, shouldn't normally trigger
 
-        # ── 3. Scale it the same way training data was scaled ──
-        input_scaled = house_scaler.transform(input_array)
+        input_array_raw = np.array(input_row).reshape(1, -1)
+        input_array_scaled = house_scaler.transform(input_array_raw)
+        # ── Run the SAME input through every model, collect results ──
+        results = []
+        for key, info in all_models.items():
+            input_final = input_array_scaled if info["needs_scale"] else input_array_raw
+            prediction = info["model"].predict(input_final)[0]
 
-        # ── 4. Predict ──
-        predicted_price = house_model.predict(input_scaled)[0]
-        predicted_price = round(predicted_price, 2)
+            results.append({
+                "key": key,
+                "name": info["name"],
+                "icon": info["icon"],
+                "color": info["color"],
+                "price": round(prediction, 2),
+                "r2_score": info["r2_score"],
+                "mae": info["mae"],
+            })
 
-        return render_template("result.html", price=predicted_price)
+        # ── Sort so the most reliable model (highest R²) shows first ──
+        results.sort(key=lambda r: r["r2_score"], reverse=True)
+
+        return render_template("result.html", results=results)
 
     return render_template("predict.html")
-
 
 if __name__ == "__main__":
     app.run(debug=True, port=5000)
